@@ -7,3 +7,5 @@ storage_size.py
 tools/
 hole/
 bicycle/
+.venv/
+hole2/

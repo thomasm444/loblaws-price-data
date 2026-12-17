@@ -46,6 +46,7 @@ def main():
 
     # all_stores = {'6720': 'wholesaleclub'} # only do one store for testing
     # all_stores = {'1024': 'superstore'} # only do one store for testing
+    # all_stores = {'7182': 'nofrills'} # only do one store for testing
     # all_stores = {'1095': 'loblaw'} # only do one store for testing
     # all_stores = {'6748': 'independent'} # only do one store for testing
     target_banners = None
@@ -66,7 +67,8 @@ def main():
     print(len(done_stores), 'stores done')
     print(len(all_stores.keys()), 'stores left')
 
-    runner(all_stores, current_week, 'listings')
+    runner(all_stores, current_week, 'listings_v2')
+    # runner(all_stores, current_week, 'listings')
     # runner(all_stores, current_week, 'search')
 
 if __name__ == "__main__":

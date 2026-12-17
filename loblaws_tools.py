@@ -6,6 +6,7 @@ API_UPLOAD=os.getenv("NEKREE_API_UPLOAD")
 API_FILES=os.getenv("NEKREE_API_FILES")
 
 LISTINGS_NUM = 250
+LISTINGS_V2_NUM = 50
 MAX_RETRIES = 3
 MAX_PAGES = 500
 PASSES_PER_STORE = 5
@@ -29,16 +30,29 @@ STORE_BANNERS = [
 ]
 
 def get_product_grid(pages, mode):
-    """validates product grid of either listings or search
+    """validates product grid of either listings, listings_v2, or search
 
     Args:
         pages (dict): json data of the call
-        mode (str): search or listings
+        mode (str): search, listings, or listings_v2
 
     Returns:
         True if product grid is present, None otherwise
     """
-    if mode == 'listings':
+    if mode == 'listings_v2':
+        if not pages:
+            return None
+
+        if type(pages) != dict:
+            print(pages)
+            return None
+
+        results = pages.get('results')
+        if not results:
+            return None
+
+        return True
+    elif mode == 'listings':
         if not pages:
             return None
         
@@ -112,18 +126,53 @@ def get_product_grid(pages, mode):
             return True
 
 def get_listings_data(num_listings, page_num, store_id, store_banner, mode):
-    """get the json data of listings/search for all food
+    """get the json data of listings/listings_v2/search for all food
 
     Args:
         num_listings (int): number of listings per page
         page_num (int): page number offset
         store_id (str/int): store id
         store_banner (str): store banner
-        mode (str): search or listings
+        mode (str): search, listings, or listings_v2
 
     Returns:
-        dict: json data of listings/search for all food
+        dict: json data of listings/listings_v2/search for all food
     """
+    if mode == 'listings_v2':
+        API_URL = 'https://api.pcexpress.ca/pcx-bff/api/v1/products/category/listing'
+        HEADERS = {
+            'Host': 'api.pcexpress.ca',
+            'X-Loblaw-Client-ID': 'iOS',
+            'Accept': '*/*',
+            'Accept-Language': 'en',
+            'x-apikey': 'C1xujSegT5j3ap3yexJjqhOfELwGKYvz',
+            'X-Ecomm-Platform-Instance-Id': 'FEPII-Helios-1',
+            'User-Agent': 'PC%20Express/202611161243 CFNetwork/3860.600.12 Darwin/25.5.0',
+            'x-client-id': 'cnc-mobile-ios',
+            'isHeliosAccount': 'true',
+            'Connection': 'keep-alive',
+            'Content-Type': 'application/json',
+        }
+        json_data = {
+            'features': [],
+            'categoryId': '27985',
+            'pickupType': 'STORE',
+            'storeId': str(store_id),
+            'lang': 'en',
+            'banner': store_banner,
+            'offerType': 'ALL',
+            'date': '01012027',
+            'pagination': {
+                'from': page_num,
+                'size': num_listings,
+            },
+        }
+        try:
+            r = requests.post(API_URL, headers=HEADERS, json=json_data)
+            return r.json()
+        except:
+            return ['errors']
+
     if mode == 'listings':
         API_URL = 'https://api.pcexpress.ca/pcx-bff/api/v2/listingPage/27985'
         json_data = {
@@ -283,16 +332,18 @@ def get_all_files(current_week, key):
         return [i.split("_")[1] for i in data]
 
 def get_products_list(data, mode):
-    """get the list of products from the json data (listings or search)
+    """get the list of products from the json data (listings, listings_v2, or search)
 
     Args:
         data (dict): json data of the call
-        mode (str): search or listings
+        mode (str): search, listings, or listings_v2
 
     Returns:
-        dict: list of products or None
+        list: list of products or None
     """
-    if mode == 'listings':
+    if mode == 'listings_v2':
+        return data.get('results')
+    elif mode == 'listings':
         return data['layout']['sections']['productListingSection']['components'][0]['data']['productGrid']['productTiles']
     elif mode == 'search':
         components = data['layout']['sections']['mainContentCollection']['components']
@@ -321,7 +372,7 @@ def get_products_list(data, mode):
         else:
             return None
         
-def process_product_data(product, holder, store_banner, store_id, current_week):
+def process_product_data(product, holder, store_banner, store_id, current_week, mode='listings'):
     """processes one product and returns a row for the csv
 
     Args:
@@ -330,10 +381,30 @@ def process_product_data(product, holder, store_banner, store_id, current_week):
         store_banner (str): store banner
         store_id (str): store id
         current_week (list): [year, month, day] of the current week ints (current_week fcn)
+        mode (str): search, listings, or listings_v2
 
     Returns:
         list: row for the csv or None if the product has already been scraped
     """
+    if mode == 'listings_v2':
+        product_id = product['code']
+        if product_id in holder:
+            return None
+
+        package_size = product.get('packageSize') or None
+        prices = product.get('prices') or {}
+        price_obj = prices.get('price') or {}
+        was_price_obj = prices.get('wasPrice')
+        if was_price_obj is None:
+            price = price_obj.get('value')
+            deal_price = None
+        else:
+            price = was_price_obj.get('value')
+            deal_price = price_obj.get('value')
+
+        holder.append(product_id)
+        return [product_id, product.get('brand'), product['name'], price, deal_price, store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}", package_size]
+
     if product['productId'] in holder:
         return None
         
@@ -388,12 +459,17 @@ def store_to_csv_data(store_banner, store_id, current_week, mode):
     writer.writerow(['id', 'brand', 'name', 'price', 'deal_price', 'store_id', 'banner', 'date', 'package_size'])
     
     holder = []  # for duplicate product ids
-    listings_count = 225 if store_banner == 'rapid' else LISTINGS_NUM
+    if mode == 'listings_v2':
+        listings_count = LISTINGS_V2_NUM
+        start_page = 0
+    else:
+        listings_count = 225 if store_banner == 'rapid' else LISTINGS_NUM
+        start_page = 1
     
     for _ in range(PASSES_PER_STORE):
         empty_page_count = 0  # tracks how many times there's an error or empty page; the fifth time we break
         
-        for i in range(1, MAX_PAGES):  # no store has more than 500 pages of products
+        for i in range(start_page, MAX_PAGES):  # no store has more than 500 pages of products
             # print(i) # testing
             errors = 0  # tracks how many times there was an error; if it goes over 3, we break
             
@@ -422,19 +498,19 @@ def store_to_csv_data(store_banner, store_id, current_week, mode):
                 break
             
             for product in products:
-                row = process_product_data(product, holder, store_banner, store_id, current_week)
+                row = process_product_data(product, holder, store_banner, store_id, current_week, mode=mode)
                 if row:
                     # print(row[2]) # testing
                     writer.writerow(row)
     return csv_data.getvalue()
 
-# if __name__ == '__main__':
+if __name__ == '__main__':
     # print(get_product_details('21199142_EA', "0906", "dominion"))
-    # from rich import print
-    # import json
-    # data = get_listings_data(200,2,'1090','loblaw','search')     
-    # products = get_products_list(data, 'search')
-    # print(len([i['title'] for i in products]))
+    from rich import print
+    import json
+    data = get_listings_data(50, 0, '7182', 'nofrills', mode='listings_v2')
+    products = get_products_list(data, 'listings_v2')
+    print(len([i['name'] for i in products]))
     # print(data)
     # with open('pg1.json', 'w', encoding='utf8') as f:
     #     f.write(json.dumps(data))
