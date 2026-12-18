@@ -1,4 +1,5 @@
 import requests, datetime, io, csv, time, os
+from concurrent.futures import ThreadPoolExecutor
 # from dotenv import load_dotenv
 # load_dotenv(".env")
 
@@ -9,7 +10,14 @@ LISTINGS_NUM = 250
 LISTINGS_V2_NUM = 50
 MAX_RETRIES = 3
 MAX_PAGES = 500
-PASSES_PER_STORE = 5
+PASSES_PER_STORE = 2
+MAX_WORKERS = 10
+REQUEST_TIMEOUT = 15
+
+SESSION = requests.Session()
+_adapter = requests.adapters.HTTPAdapter(pool_connections=MAX_WORKERS, pool_maxsize=MAX_WORKERS)
+SESSION.mount("https://", _adapter)
+SESSION.mount("http://", _adapter)
 
 STORE_BANNERS = [
     "extrafoods",
@@ -125,7 +133,7 @@ def get_product_grid(pages, mode):
         if product_tiles:
             return True
 
-def get_listings_data(num_listings, page_num, store_id, store_banner, mode):
+def get_listings_data(num_listings, page_num, store_id, store_banner, mode, session=None):
     """get the json data of listings/listings_v2/search for all food
 
     Args:
@@ -134,10 +142,12 @@ def get_listings_data(num_listings, page_num, store_id, store_banner, mode):
         store_id (str/int): store id
         store_banner (str): store banner
         mode (str): search, listings, or listings_v2
+        session (requests.Session, optional): reusable HTTP session
 
     Returns:
         dict: json data of listings/listings_v2/search for all food
     """
+    client = session or SESSION
     if mode == 'listings_v2':
         API_URL = 'https://api.pcexpress.ca/pcx-bff/api/v1/products/category/listing'
         HEADERS = {
@@ -168,7 +178,7 @@ def get_listings_data(num_listings, page_num, store_id, store_banner, mode):
             },
         }
         try:
-            r = requests.post(API_URL, headers=HEADERS, json=json_data)
+            r = client.post(API_URL, headers=HEADERS, json=json_data, timeout=REQUEST_TIMEOUT)
             return r.json()
         except:
             return ['errors']
@@ -252,7 +262,7 @@ def get_listings_data(num_listings, page_num, store_id, store_banner, mode):
     json_data['fulfillmentInfo']['storeId'] = str(store_id)
     json_data['banner'] = store_banner
     try:
-        r = requests.post(API_URL, headers=HEADERS, json=json_data)
+        r = client.post(API_URL, headers=HEADERS, json=json_data, timeout=REQUEST_TIMEOUT)
         return r.json()
     except:
         return ['errors']
@@ -402,7 +412,10 @@ def process_product_data(product, holder, store_banner, store_id, current_week, 
             price = was_price_obj.get('value')
             deal_price = price_obj.get('value')
 
-        holder.append(product_id)
+        if isinstance(holder, set):
+            holder.add(product_id)
+        else:
+            holder.append(product_id)
         return [product_id, product.get('brand'), product['name'], price, deal_price, store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}", package_size]
 
     if product['productId'] in holder:
@@ -419,7 +432,10 @@ def process_product_data(product, holder, store_banner, store_id, current_week, 
         price = product['pricing']['wasPrice']
         deal_price = product['pricing']['price']
     
-    holder.append(product['productId'])
+    if isinstance(holder, set):
+        holder.add(product['productId'])
+    else:
+        holder.append(product['productId'])
     # print('skipped')
     return [product['productId'], product['brand'], product['title'], price, deal_price, store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}", package_size]
 
@@ -458,18 +474,57 @@ def store_to_csv_data(store_banner, store_id, current_week, mode):
     writer = csv.writer(csv_data)
     writer.writerow(['id', 'brand', 'name', 'price', 'deal_price', 'store_id', 'banner', 'date', 'package_size'])
     
-    holder = []  # for duplicate product ids
+    holder = set()  # for duplicate product ids (O(1) lookup)
     if mode == 'listings_v2':
-        listings_count = LISTINGS_V2_NUM
-        start_page = 0
-    else:
-        listings_count = 225 if store_banner == 'rapid' else LISTINGS_NUM
-        start_page = 1
+        def fetch_v2_page(page_num):
+            errors = 0
+            while True:
+                data = get_listings_data(LISTINGS_V2_NUM, page_num, store_id, store_banner, mode='listings_v2')
+                if 'errors' in data:
+                    print("Error occurred, retrying...")
+                    time.sleep(1)
+                    errors += 1
+                    if errors > MAX_RETRIES:
+                        print("Max retries reached!")
+                        return None
+                else:
+                    return data
+
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+            for pass_idx in range(PASSES_PER_STORE):
+                before_count = len(holder)
+                page = 0
+                while page < MAX_PAGES:
+                    batch = range(page, min(page + MAX_WORKERS, MAX_PAGES))
+                    results = list(executor.map(fetch_v2_page, batch))
+                    hit_end = False
+                    for data in results:
+                        if not get_product_grid(data, mode='listings_v2'):
+                            hit_end = True
+                            continue
+                        products = get_products_list(data, mode='listings_v2')
+                        if not products:
+                            hit_end = True
+                            continue
+                        if len(products) < LISTINGS_V2_NUM:
+                            hit_end = True
+                        for product in products:
+                            row = process_product_data(product, holder, store_banner, store_id, current_week, mode='listings_v2')
+                            if row:
+                                writer.writerow(row)
+                    if hit_end:
+                        break
+                    page += MAX_WORKERS
+                if pass_idx > 0 and len(holder) == before_count:
+                    break
+        return csv_data.getvalue()
+
+    listings_count = 225 if store_banner == 'rapid' else LISTINGS_NUM
     
     for _ in range(PASSES_PER_STORE):
         empty_page_count = 0  # tracks how many times there's an error or empty page; the fifth time we break
         
-        for i in range(start_page, MAX_PAGES):  # no store has more than 500 pages of products
+        for i in range(1, MAX_PAGES):  # no store has more than 500 pages of products
             # print(i) # testing
             errors = 0  # tracks how many times there was an error; if it goes over 3, we break
             
