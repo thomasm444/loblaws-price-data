@@ -21,7 +21,7 @@ def main():
         "hitsPerPage": 1000,
         "filters": "isVisible:true AND isMassOffers:false",
         "page": 0,
-        "attributesToRetrieve": ["name", "price", "storeId", "updatedAt", "articleNumber", "uom", "brand", "itemAmountValue", "itemAmountUnit", "promotions.startDate", "promotions.endDate", "promotions.source", "promotions.promotionReward.value1Value20.value_1", "upc"],
+        "attributesToRetrieve": ["name", "price", "storeId", "updatedAt", "articleNumber", "uom", "brand", "itemAmountValue", "itemAmountUnit", "inStock", "promotions.startDate", "promotions.endDate", "promotions.source", "promotions.promotionReward.value1Value20.value_1", "upc"],
         "attributesToHighlight": [],
     }
     done_stores = get_all_files(API_KEY, current_week)
@@ -32,7 +32,7 @@ def main():
     print(len(done_stores), 'stores done')
     print(len(all_stores.keys()), 'stores left')
     
-    header = ["id", "brand", "name", "price", "deal_price", "store_id", "banner", "date", "package_size", "upc"]
+    header = ["id", "brand", "name", "price", "deal_price", "store_id", "banner", "date", "package_size", "upc", "in_stock"]
     for store_id, banner in all_stores.items():
         if store_id in done_stores:
             print(f"done {store_id}")
@@ -46,7 +46,7 @@ def main():
             try:
                 hits = r.json()['hits']
                 for i in hits:
-                    row = [f'{i.get("articleNumber")}_{i.get("uom")}', i.get("brand"), i.get("name"), i.get("price"), None, i.get('storeId'), banner, "-".join([str(i) for i in current_week]), f'{i.get("itemAmountValue")} {i.get("itemAmountUnit")}', None if i.get("upc") == None else i.get("upc").split(",")]
+                    row = [f'{i.get("articleNumber")}_{i.get("uom")}', i.get("brand"), i.get("name"), i.get("price"), None, i.get('storeId'), banner, "-".join([str(i) for i in current_week]), f'{i.get("itemAmountValue")} {i.get("itemAmountUnit")}', None if i.get("upc") == None else i.get("upc").split(","), 0 if i.get("inStock") is False else 1]
                     if i.get('promotions'):
                         base_price = i.get("price")
                         for j in i['promotions']:
@@ -93,7 +93,7 @@ def main():
             "hitsPerPage": 1000,
             "filters": "isVisible:true AND isMassOffers:false",
             "page": 0,
-            "attributesToRetrieve": ["name", "price", "storeId", "updatedAt", "articleNumber", "uom", "brand", "itemAmountValue", "itemAmountUnit", "promotions.startDate", "promotions.endDate", "promotions.source", "promotions.promotionReward.value1Value20.value_1", "upc"],
+            "attributesToRetrieve": ["name", "price", "storeId", "updatedAt", "articleNumber", "uom", "brand", "itemAmountValue", "itemAmountUnit", "inStock", "promotions.startDate", "promotions.endDate", "promotions.source", "promotions.promotionReward.value1Value20.value_1", "upc"],
             "attributesToHighlight": [],
         }
 

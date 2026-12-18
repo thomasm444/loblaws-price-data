@@ -423,6 +423,7 @@ def process_product_data(product, holder, store_banner, store_id, current_week, 
         comp = comp_kg or (comp_prices[0] if comp_prices and isinstance(comp_prices[0], dict) else None)
         comparison_price = comp.get('value') if comp else None
         comparison_unit = comp.get('unit') if comp else None
+        in_stock = 0 if str(product.get('stockStatus') or '').upper() == 'OUT' else 1
 
         if isinstance(holder, set):
             holder.add(product_id)
@@ -431,7 +432,7 @@ def process_product_data(product, holder, store_banner, store_id, current_week, 
         return [
             product_id, product.get('brand'), product['name'], price, deal_price,
             store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}",
-            package_size, price_unit, comparison_price, comparison_unit,
+            package_size, price_unit, comparison_price, comparison_unit, in_stock,
         ]
 
     if product['productId'] in holder:
@@ -453,7 +454,7 @@ def process_product_data(product, holder, store_banner, store_id, current_week, 
     else:
         holder.append(product['productId'])
     # print('skipped')
-    return [product['productId'], product['brand'], product['title'], price, deal_price, store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}", package_size, None, None, None]
+    return [product['productId'], product['brand'], product['title'], price, deal_price, store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}", package_size, None, None, None, 1]
 
 def get_total_files(key):
     """get all files in the bucket
@@ -490,7 +491,7 @@ def store_to_csv_data(store_banner, store_id, current_week, mode):
     writer = csv.writer(csv_data)
     writer.writerow([
         'id', 'brand', 'name', 'price', 'deal_price', 'store_id', 'banner',
-        'date', 'package_size', 'price_unit', 'comparison_price', 'comparison_unit',
+        'date', 'package_size', 'price_unit', 'comparison_price', 'comparison_unit', 'in_stock',
     ])
     
     holder = set()  # for duplicate product ids (O(1) lookup)
