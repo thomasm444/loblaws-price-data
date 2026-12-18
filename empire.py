@@ -48,9 +48,25 @@ def main():
                 for i in hits:
                     row = [f'{i.get("articleNumber")}_{i.get("uom")}', i.get("brand"), i.get("name"), i.get("price"), None, i.get('storeId'), banner, "-".join([str(i) for i in current_week]), f'{i.get("itemAmountValue")} {i.get("itemAmountUnit")}', None if i.get("upc") == None else i.get("upc").split(",")]
                     if i.get('promotions'):
+                        base_price = i.get("price")
                         for j in i['promotions']:
-                            if j.get('startDate') < current_timestamp and j.get('endDate') > current_timestamp and (j.get('source') == 'ZEDL' or j.get('source') == 'VKA0'):
-                                row[4] = [k for k in j['promotionReward'][0]['value1Value20'][0].values() if k != ""][0]
+                            start_ts = j.get('startDate') or 0
+                            end_ts = j.get('endDate') or 0
+                            if start_ts < current_timestamp < end_ts and j.get('source') in ('ZEDL', 'VKA0'):
+                                rewards = j.get('promotionReward') or []
+                                vals_dict = (rewards[0].get('value1Value20') or [{}])[0] if rewards else {}
+                                candidates = [k for k in vals_dict.values() if k not in ("", None)]
+                                if not candidates:
+                                    continue
+                                try:
+                                    promo_val = float(candidates[0])
+                                except (TypeError, ValueError):
+                                    continue
+                                # Guard multi-buy promos (e.g. "2 for $7.00" when unit is $3.99)
+                                # so bundle totals do not masquerade as single-unit deal prices.
+                                if promo_val > 0 and (base_price is None or promo_val < float(base_price)):
+                                    if row[4] is None or promo_val < float(row[4]):
+                                        row[4] = promo_val
                     rows.append(row)
                 print("done", json_data['page'])
                 json_data['page'] += 1

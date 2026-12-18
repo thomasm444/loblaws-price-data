@@ -417,11 +417,22 @@ def process_product_data(product, holder, store_banner, store_id, current_week, 
             price = was_price_obj.get('value')
             deal_price = price_obj.get('value')
 
+        price_unit = price_obj.get('unit')
+        comp_prices = prices.get('comparisonPrices') or []
+        comp_kg = next((c for c in comp_prices if isinstance(c, dict) and c.get('unit') == 'kg'), None)
+        comp = comp_kg or (comp_prices[0] if comp_prices and isinstance(comp_prices[0], dict) else None)
+        comparison_price = comp.get('value') if comp else None
+        comparison_unit = comp.get('unit') if comp else None
+
         if isinstance(holder, set):
             holder.add(product_id)
         else:
             holder.append(product_id)
-        return [product_id, product.get('brand'), product['name'], price, deal_price, store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}", package_size]
+        return [
+            product_id, product.get('brand'), product['name'], price, deal_price,
+            store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}",
+            package_size, price_unit, comparison_price, comparison_unit,
+        ]
 
     if product['productId'] in holder:
         return None
@@ -442,7 +453,7 @@ def process_product_data(product, holder, store_banner, store_id, current_week, 
     else:
         holder.append(product['productId'])
     # print('skipped')
-    return [product['productId'], product['brand'], product['title'], price, deal_price, store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}", package_size]
+    return [product['productId'], product['brand'], product['title'], price, deal_price, store_id, store_banner, f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}", package_size, None, None, None]
 
 def get_total_files(key):
     """get all files in the bucket
@@ -477,7 +488,10 @@ def get_product_details(product_id, store_id, store_banner):
 def store_to_csv_data(store_banner, store_id, current_week, mode):
     csv_data = io.StringIO()
     writer = csv.writer(csv_data)
-    writer.writerow(['id', 'brand', 'name', 'price', 'deal_price', 'store_id', 'banner', 'date', 'package_size'])
+    writer.writerow([
+        'id', 'brand', 'name', 'price', 'deal_price', 'store_id', 'banner',
+        'date', 'package_size', 'price_unit', 'comparison_price', 'comparison_unit',
+    ])
     
     holder = set()  # for duplicate product ids (O(1) lookup)
     if mode == 'listings_v2':
