@@ -7,7 +7,14 @@ API_UPLOAD=os.getenv("NEKREE_API_UPLOAD")
 API_FILES = os.getenv("NEKREE_API_FILES")
 
 def get_all_files(key, current_week):
-    data = requests.get(f"{API_FILES}?key={key}&date={current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}&mode=prices&company=empire").json()
+    params = {
+        "date": f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}",
+        "mode": "prices",
+        "company": "empire",
+    }
+    r = requests.get(API_FILES, params=params, headers={"X-API-Key": key}, timeout=30)
+    r.raise_for_status()
+    data = r.json()
     if len(data) == 0:
         return []
     else:
@@ -37,11 +44,12 @@ def stores_dict():
 def upload_to_bucket(filename, data, key):
     try:
         json_data = {
-            "key": key,
             "filename": filename,
             "data": data,
         }
-        result = requests.post(API_UPLOAD, json=json_data).json()
+        r = requests.post(API_UPLOAD, json=json_data, headers={"X-API-Key": key}, timeout=60)
+        r.raise_for_status()
+        result = r.json()
         return result["success"]
     except:
         print(f"Error uploading {filename}")

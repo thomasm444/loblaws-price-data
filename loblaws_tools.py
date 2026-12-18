@@ -282,11 +282,12 @@ def upload_to_bucket(filename, data, key):
     """
     try:
         json_data = {
-            "key": key,
             "filename": filename,
             "data": data,
         }
-        result = requests.post(API_UPLOAD, json=json_data).json()
+        r = requests.post(API_UPLOAD, json=json_data, headers={"X-API-Key": key}, timeout=60)
+        r.raise_for_status()
+        result = r.json()
         return result["success"]
     except:
         print(f"Error uploading {filename}")
@@ -340,7 +341,13 @@ def get_all_files(current_week, key):
     Returns:
         list: list of store banners that have already been scraped
     """
-    data = requests.get(f"{API_FILES}?key={key}&date={current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}&mode=prices").json()
+    params = {
+        "date": f"{current_week[0]}-{current_week[1]:02d}-{current_week[2]:02d}",
+        "mode": "prices",
+    }
+    r = requests.get(API_FILES, params=params, headers={"X-API-Key": key}, timeout=30)
+    r.raise_for_status()
+    data = r.json()
     if len(data) == 0:
         return []
     else:
@@ -466,7 +473,9 @@ def get_total_files(key):
     Returns:
         list: list of all files in the bucket
     """
-    return requests.get(f"{API_FILES}?key={key}").json()
+    r = requests.get(API_FILES, params={"mode": "prices"}, headers={"X-API-Key": key}, timeout=30)
+    r.raise_for_status()
+    return r.json()
 
 def get_product_details(product_id, store_id, store_banner):
     headers = {
