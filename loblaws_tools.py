@@ -8,10 +8,10 @@ API_FILES=os.getenv("NEKREE_API_FILES")
 
 LISTINGS_NUM = 250
 LISTINGS_V2_NUM = 50
-MAX_RETRIES = 3
+MAX_RETRIES = 4
 MAX_PAGES = 500
 PASSES_PER_STORE = 2
-MAX_WORKERS = 10
+MAX_WORKERS = int(os.getenv("LOBLAWS_WORKERS", "5"))
 REQUEST_TIMEOUT = 15
 
 SESSION = requests.Session()
@@ -179,9 +179,14 @@ def get_listings_data(num_listings, page_num, store_id, store_banner, mode, sess
         }
         try:
             r = client.post(API_URL, headers=HEADERS, json=json_data, timeout=REQUEST_TIMEOUT)
-            return r.json()
-        except:
-            return ['errors']
+            if r.status_code != 200:
+                return {'errors': f'HTTP {r.status_code}', 'status_code': r.status_code}
+            data = r.json()
+            if not isinstance(data, dict) or 'results' not in data:
+                return {'errors': 'missing results key', 'raw': str(data)[:200]}
+            return data
+        except Exception as e:
+            return {'errors': str(e)}
 
     if mode == 'listings':
         API_URL = 'https://api.pcexpress.ca/pcx-bff/api/v2/listingPage/27985'
@@ -477,42 +482,42 @@ def store_to_csv_data(store_banner, store_id, current_week, mode):
     holder = set()  # for duplicate product ids (O(1) lookup)
     if mode == 'listings_v2':
         def fetch_v2_page(page_num):
-            errors = 0
-            while True:
+            for attempt in range(MAX_RETRIES + 1):
                 data = get_listings_data(LISTINGS_V2_NUM, page_num, store_id, store_banner, mode='listings_v2')
-                if 'errors' in data:
-                    print("Error occurred, retrying...")
-                    time.sleep(1)
-                    errors += 1
-                    if errors > MAX_RETRIES:
-                        print("Max retries reached!")
-                        return None
-                else:
+                if isinstance(data, dict) and 'errors' not in data:
                     return data
+                if attempt < MAX_RETRIES:
+                    backoff = 2 ** attempt
+                    print(f"Error on store {store_id} page {page_num} ({data}), retrying in {backoff}s...")
+                    time.sleep(backoff)
+            print(f"Max retries reached for store {store_id} page {page_num}!")
+            return None
 
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
             for pass_idx in range(PASSES_PER_STORE):
                 before_count = len(holder)
+                consecutive_empty = 0
+                consecutive_failures = 0
                 page = 0
                 while page < MAX_PAGES:
                     batch = range(page, min(page + MAX_WORKERS, MAX_PAGES))
                     results = list(executor.map(fetch_v2_page, batch))
-                    hit_end = False
                     for data in results:
-                        if not get_product_grid(data, mode='listings_v2'):
-                            hit_end = True
+                        if data is None:
+                            # Transient failure after retries; do not treat a single failure as end of catalog
+                            consecutive_failures += 1
                             continue
+                        consecutive_failures = 0
                         products = get_products_list(data, mode='listings_v2')
                         if not products:
-                            hit_end = True
+                            consecutive_empty += 1
                             continue
-                        if len(products) < LISTINGS_V2_NUM:
-                            hit_end = True
+                        consecutive_empty = 0
                         for product in products:
                             row = process_product_data(product, holder, store_banner, store_id, current_week, mode='listings_v2')
                             if row:
                                 writer.writerow(row)
-                    if hit_end:
+                    if consecutive_empty >= 5 or consecutive_failures >= 15:
                         break
                     page += MAX_WORKERS
                 if pass_idx > 0 and len(holder) == before_count:
